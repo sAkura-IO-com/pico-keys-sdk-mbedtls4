@@ -62,6 +62,10 @@
 
 extern int picokey_init(void);
 
+/* Full Pico Keys / FIDO stack bring-up (USB, flash FS, tasks). Defined in
+ * main.c; call this instead of app_main() when embedding into a host firmware. */
+extern int picokeys_start(void);
+
 extern void low_flash_init_core1(void);
 
 static inline uint16_t make_uint16_be(uint8_t b1, uint8_t b2) {

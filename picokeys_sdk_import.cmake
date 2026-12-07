@@ -67,13 +67,27 @@ if(ESP_PLATFORM)
     if(NOT DEFINED ENABLE_PQC)
         set(ENABLE_PQC 0)
     endif()
-    if(NOT DEFINED SDKCONFIG_DEFAULTS AND NOT DEFINED ENV{SDKCONFIG_DEFAULTS})
+    if(NOT DEFINED SDKCONFIG_DEFAULTS AND NOT DEFINED ENV{SDKCONFIG_DEFAULTS} AND NOT PICOKEYS_EMBEDDED)
         set(SDKCONFIG_DEFAULTS "pico-keys-sdk/config/esp32/sdkconfig.defaults")
     endif()
+    if(PICOKEYS_EMBEDDED)
+        # Embedded into a host firmware: append our component dirs using
+        # absolute paths, leave the host's COMPONENTS / SDKCONFIG_DEFAULTS /
+        # EXTRA_COMPONENT_DIRS intact.
+        list(APPEND EXTRA_COMPONENT_DIRS
+            ${CMAKE_CURRENT_LIST_DIR}/config/esp32/components/pico-keys-sdk
+            ${CMAKE_CURRENT_LIST_DIR}/../components/mbedtls4_compat
+        )
+        if (USB_ITF_HID)
+            list(APPEND EXTRA_COMPONENT_DIRS
+                ${CMAKE_CURRENT_LIST_DIR}/config/esp32/components/tinycbor
+            )
+        endif()
+    else()
     set(EXTRA_COMPONENT_DIRS
         src/${PICOKEYS_COMPONENTS}
-        pico-keys-sdk/config/esp32/components/mbedtls
         pico-keys-sdk/config/esp32/components/pico-keys-sdk
+        components/mbedtls4_compat
     )
     set(COMPONENTS ${PICOKEYS_COMPONENTS} pico-keys-sdk)
     if (USB_ITF_HID)
@@ -88,6 +102,7 @@ if(ESP_PLATFORM)
             pico-keys-sdk/config/esp32/components/mlkem768
             pico-keys-sdk/config/esp32/components/mlkem1024
         )
+    endif()
     endif()
 endif()
 
@@ -110,6 +125,7 @@ endif()
 if(ESP_PLATFORM AND COMMAND idf_build_set_property)
     idf_build_set_property(USB_ITF_HID "${USB_ITF_HID}")
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/options.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/openssl.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/build_helpers.cmake)
 
@@ -140,17 +156,17 @@ if(USB_ITF_LWIP)
     message(STATUS "USB LWIP Interface:\t\t enabled")
 endif()
 if(ESP_PLATFORM)
-    add_compile_definitions(MBEDTLS_AES_ALT=1)
-    add_compile_definitions(MBEDTLS_GCM_ALT=1)
-    add_compile_definitions(MBEDTLS_SHA256_ALT=1)
-    add_compile_definitions(MBEDTLS_SHA1_ALT=1)
-    add_compile_definitions(MBEDTLS_SHA512_ALT=1)
-    add_compile_definitions(MBEDTLS_MPI_EXP_MOD_ALT=1)
-    add_compile_definitions(MBEDTLS_MPI_MUL_MPI_ALT=1)
+    # Mbed TLS 4.x / TF-PSA-Crypto removed the *_ALT hardware-accelerator hooks;
+    # the ESP-IDF mbedtls component already routes crypto through the hardware
+    # drivers. Only the TinyUSB config override remains relevant here.
     add_compile_definitions(CFG_TUSB_CONFIG_FILE="${CMAKE_CURRENT_LIST_DIR}/src/usb/tusb_config.h")
+    if(PICOKEYS_EMBEDDED)
+        # Suppress the standalone app_main()/main(); the host firmware drives
+        # the stack via picokeys_start().
+        add_compile_definitions(PICOKEYS_EMBEDDED=1)
+    endif()
 endif()
 add_compile_definitions(DEBUG_APDU=${DEBUG_APDU})
-add_compile_definitions(MBEDTLS_CONFIG_FILE="${CMAKE_CURRENT_LIST_DIR}/config/mbedtls_config.h")
 if (ENABLE_DIAGNOSTICS)
     add_compile_definitions(ENABLE_DIAGNOSTICS=1)
     message(STATUS "Persistent diagnostics:\t enabled")
@@ -404,7 +420,7 @@ else()
     endif()
 endif()
 
-## mbedTLS reports an stringop overflow for cmac.c
+## mbedTLS reports an stringop overflow for cmac.c
 if(NOT ENABLE_EMULATION AND NOT APPLE)
     set_source_files_properties(
         ${CMAKE_CURRENT_LIST_DIR}/third-party/mbedtls/library/cmac.c
@@ -419,12 +435,24 @@ list(APPEND INCLUDES
     ${CMAKE_CURRENT_LIST_DIR}/src/rng
     ${CMAKE_CURRENT_LIST_DIR}/src/led
     ${CMAKE_CURRENT_LIST_DIR}/src/otp
-    ${CMAKE_CURRENT_LIST_DIR}/third-party/mbedtls/library
 )
 set(SYSTEM_INCLUDES
     ${SYSTEM_INCLUDES}
-    ${CMAKE_CURRENT_LIST_DIR}/third-party/mbedtls/include
 )
+if(NOT ESP_PLATFORM)
+    # Expose the Mbed TLS 4.1 headers (public + private/builtin) and the
+    # mbedtls4_compat shim, so host sources resolve the same legacy names as
+    # on the ESP target.
+    set(MBEDTLS4_HOST_DIR "${CMAKE_CURRENT_LIST_DIR}/third-party/mbedtls4-src")
+    list(APPEND INCLUDES
+        ${CMAKE_CURRENT_LIST_DIR}/../components/mbedtls4_compat/include
+    )
+    list(APPEND SYSTEM_INCLUDES
+        ${MBEDTLS4_HOST_DIR}/include
+        ${MBEDTLS4_HOST_DIR}/tf-psa-crypto/include
+        ${MBEDTLS4_HOST_DIR}/tf-psa-crypto/drivers/builtin/include
+    )
+endif()
 if(USB_ITF_HID)
     list(APPEND SYSTEM_INCLUDES
         ${CMAKE_CURRENT_LIST_DIR}/third-party/tinycbor/src
@@ -504,13 +532,30 @@ endif()
 
 if(NOT ESP_PLATFORM)
     if(NOT SKIP_MBEDTLS_FOR_OPENSSL_EMULATION)
-        add_library(mbedtls STATIC ${MBEDTLS_SOURCES})
-        target_include_directories(mbedtls SYSTEM PUBLIC ${CMAKE_CURRENT_LIST_DIR}/third-party/mbedtls/include)
+        # Host builds use upstream Mbed TLS 4.1 as a subproject, mirroring the
+        # ESP-IDF version so the same mbedtls4_compat shim applies on both.
+        set(MBEDTLS4_HOST_DIR "${CMAKE_CURRENT_LIST_DIR}/third-party/mbedtls4-src")
+        if(NOT EXISTS "${MBEDTLS4_HOST_DIR}/CMakeLists.txt")
+            message(FATAL_ERROR "Mbed TLS 4.1 sources not found at ${MBEDTLS4_HOST_DIR}. Run the deps fetch (picokeys_sync_dep mbedtls4_dep ...) or provide the tree.")
+        endif()
+        set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+        set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+        set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+        add_subdirectory(${MBEDTLS4_HOST_DIR} ${CMAKE_BINARY_DIR}/mbedtls4_host EXCLUDE_FROM_ALL)
+        # Alias the subproject's real target names into the MbedTLS:: namespace
+        # used throughout this file (the install-time aliases only exist for
+        # find_package(), not for add_subdirectory()).
+        foreach(_t mbedtls mbedx509 tfpsacrypto builtin)
+            if(TARGET ${_t} AND NOT TARGET MbedTLS::${_t})
+                add_library(MbedTLS::${_t} ALIAS ${_t})
+            endif()
+        endforeach()
+        set(PICOKEYS_MBEDTLS_TARGETS MbedTLS::mbedtls MbedTLS::mbedx509 MbedTLS::tfpsacrypto MbedTLS::builtin)
     endif()
     if(ENABLE_LIBCVC)
         add_library(libcvc STATIC ${LIBCVC_SOURCES})
         target_include_directories(libcvc SYSTEM PUBLIC ${CMAKE_CURRENT_LIST_DIR}/third-party/libcvc/src ${CMAKE_CURRENT_LIST_DIR}/third-party/libcvc/include)
-        target_link_libraries(libcvc PRIVATE mbedtls)
+        target_link_libraries(libcvc PRIVATE ${PICOKEYS_MBEDTLS_TARGETS})
         list(APPEND LIBRARIES libcvc)
     endif()
     if(USB_ITF_HID)
@@ -522,6 +567,9 @@ if(NOT ESP_PLATFORM)
         add_library(cjson STATIC ${CJSON_SOURCES})
         target_include_directories(cjson SYSTEM PUBLIC ${CMAKE_CURRENT_LIST_DIR}/third-party/cjson)
         list(APPEND LIBRARIES cjson)
+    endif()
+    if(NOT SKIP_MBEDTLS_FOR_OPENSSL_EMULATION)
+        list(APPEND LIBRARIES ${PICOKEYS_MBEDTLS_TARGETS})
     endif()
 endif()
 
@@ -739,6 +787,16 @@ if(PICO_RP2350)
     list(APPEND LIBRARIES pico_sha256)
 endif()
 set(INTERNAL_SOURCES ${PICOKEYS_SOURCES})
+
+if(NOT ESP_PLATFORM)
+    # On host/emulator builds the mbedtls4_compat shim provides the removed
+    # 3.x helpers (HKDF/ChaChaPoly/ECDH/x509 writers) on top of Mbed TLS 4.1.
+    list(APPEND PICOKEYS_SOURCES
+        ${CMAKE_CURRENT_LIST_DIR}/../components/mbedtls4_compat/src/psa_shim.c
+        ${CMAKE_CURRENT_LIST_DIR}/../components/mbedtls4_compat/src/x509write_compat.c
+        ${CMAKE_CURRENT_LIST_DIR}/../components/mbedtls4_compat/src/hmac_compat.c
+    )
+endif()
 
 if(NOT TARGET picokeys_sdk)
     if(PICO_PLATFORM)

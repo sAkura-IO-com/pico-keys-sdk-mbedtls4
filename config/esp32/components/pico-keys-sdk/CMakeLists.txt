@@ -1,4 +1,5 @@
 set(PICOKEYS_SDK_DIR ${CMAKE_CURRENT_LIST_DIR}/../../../..)
+set(PICOKEYS_COMPAT_DIR ${CMAKE_CURRENT_LIST_DIR}/../../../../../components/mbedtls4_compat)
 
 set(PICOKEYS_INCLUDE_DIRS
     ${PICOKEYS_SDK_DIR}/src
@@ -7,7 +8,6 @@ set(PICOKEYS_INCLUDE_DIRS
     ${PICOKEYS_SDK_DIR}/src/rng
     ${PICOKEYS_SDK_DIR}/src/usb
     ${PICOKEYS_SDK_DIR}/src/led
-    ${PICOKEYS_SDK_DIR}/third-party/mbedtls/include
 )
 
 set(PICOKEYS_REQUIRES
@@ -18,6 +18,7 @@ set(PICOKEYS_REQUIRES
     esp_tinyusb
     efuse
     mbedtls
+    mbedtls4_compat
 )
 if(USB_ITF_HID)
     list(APPEND PICOKEYS_REQUIRES
@@ -54,5 +55,18 @@ idf_component_register(
     INCLUDE_DIRS ${PICOKEYS_INCLUDE_DIRS}
     REQUIRES ${PICOKEYS_REQUIRES}
 )
+
+if(PICOKEYS_EMBEDDED)
+    # Embedded into a host firmware: the standalone CMakeLists that normally
+    # provides these defines is not part of the build, so add them here.
+    # (CFG_TUSB_CONFIG_FILE is already provided by picokeys_sdk_import.cmake.)
+    if(NOT DEFINED PICO_BUILD_NUMBER)
+        set(PICO_BUILD_NUMBER 0)
+    endif()
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC PICOKEYS_EMBEDDED=1)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC PICO_BUILD_NUMBER=${PICO_BUILD_NUMBER})
+    # SakuraPod's only user button is GPIO61 (see main/core/hardware/board_pins.h).
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC PICOKEYS_BUTTON_GPIO=61)
+endif()
 
 idf_component_set_property(${COMPONENT_NAME} WHOLE_ARCHIVE ON)

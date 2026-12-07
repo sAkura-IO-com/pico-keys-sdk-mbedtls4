@@ -16,6 +16,7 @@
  */
 
 #include "picokeys.h"
+#include "mbedtls4_hmac.h"
 #include "serial.h"
 #include "mbedtls/md.h"
 #include "mbedtls/sha256.h"
@@ -44,7 +45,7 @@ void derive_kbase(uint8_t kbase[32]) {
 void derive_kver(const_byte_array_t pin, uint8_t kver[32]) {
     uint8_t kbase[32];
     derive_kbase(kbase);
-    mbedtls_md_hmac(SHA256(), kbase, 32, pin.data, pin.len, kver);
+    mbedtls4_md_hmac(SHA256(), kbase, 32, pin.data, pin.len, kver);
     mbedtls_platform_zeroize(kbase, sizeof(kbase));
 }
 
@@ -200,7 +201,7 @@ void generic_hash(mbedtls_md_type_t md, const_byte_array_t input, uint8_t *outpu
     mbedtls_md(mbedtls_md_info_from_type(md), input.data, input.len, output);
 }
 
-int aes_encrypt(const_byte_array_t key, const uint8_t *iv, int mode, byte_array_t data) {
+int picokeys_aes_encrypt(const_byte_array_t key, const uint8_t *iv, int mode, byte_array_t data) {
     if (!key.data || (key.len != 16 && key.len != 24 && key.len != 32)) {
         return PICOKEYS_WRONG_LENGTH;
     }
@@ -230,7 +231,7 @@ int aes_encrypt(const_byte_array_t key, const uint8_t *iv, int mode, byte_array_
     return rc;
 }
 
-int aes_decrypt(const_byte_array_t key, const uint8_t *iv, int mode, byte_array_t data) {
+int picokeys_aes_decrypt(const_byte_array_t key, const uint8_t *iv, int mode, byte_array_t data) {
     if (!key.data || (key.len != 16 && key.len != 24 && key.len != 32)) {
         return PICOKEYS_WRONG_LENGTH;
     }
@@ -270,13 +271,13 @@ int aes_encrypt_cfb_256(const uint8_t *key, const uint8_t *iv, byte_array_t data
     if (data.len > UINT16_MAX) {
         return PICOKEYS_WRONG_LENGTH;
     }
-    return aes_encrypt(CONST_BYTE_ARRAY(key, 32), iv, PICOKEYS_AES_MODE_CFB, data);
+    return picokeys_aes_encrypt(CONST_BYTE_ARRAY(key, 32), iv, PICOKEYS_AES_MODE_CFB, data);
 }
 int aes_decrypt_cfb_256(const uint8_t *key, const uint8_t *iv, byte_array_t data) {
     if (data.len > UINT16_MAX) {
         return PICOKEYS_WRONG_LENGTH;
     }
-    return aes_decrypt(CONST_BYTE_ARRAY(key, 32), iv, PICOKEYS_AES_MODE_CFB, data);
+    return picokeys_aes_decrypt(CONST_BYTE_ARRAY(key, 32), iv, PICOKEYS_AES_MODE_CFB, data);
 }
 
 struct lv_data {
@@ -289,9 +290,9 @@ struct ec_curve_mbed_id {
     mbedtls_ecp_group_id id;
 };
 struct ec_curve_mbed_id ec_curves_mbed[] = {
-    {   { (unsigned char *)
-          "\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFE\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
-          24 }, MBEDTLS_ECP_DP_SECP192R1 },
+    /* Only the curves still offered by Mbed TLS 4.x / TF-PSA-Crypto are kept.
+     * Brainpool (BP*) and SECP192 were dropped upstream and are not required by
+     * FIDO/CTAP, so they are intentionally absent here. */
     {   { (unsigned char *)
           "\xFF\xFF\xFF\xFF\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
           32 }, MBEDTLS_ECP_DP_SECP256R1 },
@@ -302,22 +303,10 @@ struct ec_curve_mbed_id ec_curves_mbed[] = {
           "\x01\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
           66 }, MBEDTLS_ECP_DP_SECP521R1 },
     {   { (unsigned char *)
-          "\xA9\xFB\x57\xDB\xA1\xEE\xA9\xBC\x3E\x66\x0A\x90\x9D\x83\x8D\x72\x6E\x3B\xF6\x23\xD5\x26\x20\x28\x20\x13\x48\x1D\x1F\x6E\x53\x77",
-          32 }, MBEDTLS_ECP_DP_BP256R1 },
-    {   { (unsigned char *)
-          "\x8C\xB9\x1E\x82\xA3\x38\x6D\x28\x0F\x5D\x6F\x7E\x50\xE6\x41\xDF\x15\x2F\x71\x09\xED\x54\x56\xB4\x12\xB1\xDA\x19\x7F\xB7\x11\x23\xAC\xD3\xA7\x29\x90\x1D\x1A\x71\x87\x47\x00\x13\x31\x07\xEC\x53",
-          48 }, MBEDTLS_ECP_DP_BP384R1 },
-    {   { (unsigned char *)
-          "\xAA\xDD\x9D\xB8\xDB\xE9\xC4\x8B\x3F\xD4\xE6\xAE\x33\xC9\xFC\x07\xCB\x30\x8D\xB3\xB3\xC9\xD2\x0E\xD6\x63\x9C\xCA\x70\x33\x08\x71\x7D\x4D\x9B\x00\x9B\xC6\x68\x42\xAE\xCD\xA1\x2A\xE6\xA3\x80\xE6\x28\x81\xFF\x2F\x2D\x82\xC6\x85\x28\xAA\x60\x56\x58\x3A\x48\xF3",
-          64 }, MBEDTLS_ECP_DP_BP512R1 },
-    {   { (unsigned char *)
-          "\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFE\xFF\xFF\xEE\x37",
-          24 }, MBEDTLS_ECP_DP_SECP192K1 },
-    {   { (unsigned char *)
           "\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFE\xFF\xFF\xFC\x2F",
           32 }, MBEDTLS_ECP_DP_SECP256K1 },
     {   { (unsigned char *)
-          "\x7f\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xed",
+          "\x7f\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xed",
           32 }, MBEDTLS_ECP_DP_CURVE25519 },
     {   { (unsigned char *)
           "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff",

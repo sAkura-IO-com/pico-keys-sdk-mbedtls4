@@ -43,8 +43,14 @@
 #include "pico_time.h"
 #include "serial.h"
 #include "mbedtls/sha256.h"
+#if defined(MBEDTLS_MAJOR_VERSION) && MBEDTLS_MAJOR_VERSION >= 4
+#include "psa/crypto.h"
+#endif
 
 extern int rescue_migrate_keydev(void);
+#ifdef ESP_PLATFORM
+extern void rescue_cache_flash_info(void);
+#endif
 
 app_t apps[16];
 uint8_t num_apps = 0;
@@ -148,14 +154,27 @@ static void core0_loop(void *arg) {
 #ifdef ESP_PLATFORM
 extern tinyusb_config_t tusb_cfg;
 extern const uint8_t desc_config[];
+#if (TUD_OPT_HIGH_SPEED)
+extern const uint8_t desc_config_hs[];
+extern const tusb_desc_device_qualifier_t desc_qualifier;
+#endif
 extern char *string_desc_arr[];
 extern char *string_desc_itf[];
 TaskHandle_t hcore0 = NULL, hcore1 = NULL;
-int app_main(void) {
-#else
-int main(void) {
 #endif
 
+/*
+ * Bring up the whole Pico Keys / FIDO stack. Split from app_main() so a host
+ * firmware (e.g. SakuraPod) can embed it next to its own app_main without a
+ * duplicate entry point: the standalone build provides a thin app_main() that
+ * just calls this.
+ */
+int picokeys_start(void) {
+#ifdef MBEDTLS_MAJOR_VERSION
+    /* The mbedtls4_compat shim routes HKDF / ChaCha20-Poly1305 / ECDH through
+     * PSA Crypto; PSA needs one explicit init before first use. */
+    psa_crypto_init();
+#endif
     serial_init();
 
 #ifndef ENABLE_EMULATION
@@ -176,6 +195,9 @@ int main(void) {
 
     file_scan_flash();
 
+#ifdef ESP_PLATFORM
+    rescue_cache_flash_info();
+#endif
     if (rescue_migrate_keydev() != PICOKEYS_OK) {
         printf("Device attestation key migration failed\n");
     }
@@ -192,9 +214,11 @@ int main(void) {
 
 #ifndef ENABLE_EMULATION
 #ifdef ESP_PLATFORM
-    gpio_pad_select_gpio(BOOT_PIN);
+#ifndef PICOKEYS_EMBEDDED
+    esp_rom_gpio_pad_select_gpio(BOOT_PIN);
     gpio_set_direction(BOOT_PIN, GPIO_MODE_INPUT);
     gpio_pulldown_dis(BOOT_PIN);
+#endif
 
     tusb_cfg.string_descriptor[3] = pico_serial_str;
     if (phy_data.usb_product_present) {
@@ -210,9 +234,19 @@ int main(void) {
         tusb_cfg.string_descriptor[i+6] = tmps[i];
     }
     tusb_cfg.string_descriptor_count = 6 + itf_desc_count;
+#if (TUD_OPT_HIGH_SPEED)
+    tusb_cfg.fs_configuration_descriptor = desc_config;
+    tusb_cfg.hs_configuration_descriptor = desc_config_hs;
+    tusb_cfg.qualifier_descriptor = &desc_qualifier;
+#else
     tusb_cfg.configuration_descriptor = desc_config;
+#endif
 
-    tinyusb_driver_install(&tusb_cfg);
+    esp_err_t usb_err = tinyusb_driver_install(&tusb_cfg);
+    if (usb_err != ESP_OK) {
+        printf("tinyusb_driver_install failed: %d\n", (int)usb_err);
+        return -1;
+    }
 #else
     tusb_init();
 #endif
@@ -223,10 +257,34 @@ int main(void) {
 #endif
 
 #ifdef ESP_PLATFORM
-    xTaskCreatePinnedToCore(core0_loop, "core0", 4096*ITF_TOTAL*2, NULL, CONFIG_TINYUSB_TASK_PRIORITY - 1, &hcore0, ESP32_CORE0);
+#ifdef PICOKEYS_EMBEDDED
+    const uint32_t core0_stack = 8192;
+#else
+    const uint32_t core0_stack = 4096 * ITF_TOTAL * 2;
+#endif
+    if (xTaskCreatePinnedToCore(core0_loop, "core0", core0_stack, NULL, CONFIG_TINYUSB_TASK_PRIORITY - 1, &hcore0, ESP32_CORE0) != pdPASS) {
+        printf("Failed to create picokeys core0 task (stack=%u)\n", (unsigned)core0_stack);
+        return -1;
+    }
 #else
     core0_loop(NULL);
 #endif
 
     return 0;
 }
+
+#ifndef PICOKEYS_EMBEDDED
+/*
+ * Standalone entry point. When embedding into a host firmware, define
+ * PICOKEYS_EMBEDDED so this is skipped and the host calls picokeys_start().
+ */
+#ifdef ESP_PLATFORM
+void app_main(void) {
+    picokeys_start();
+}
+#else
+int main(void) {
+    return picokeys_start();
+}
+#endif
+#endif /* PICOKEYS_EMBEDDED */

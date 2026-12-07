@@ -399,7 +399,9 @@ void file_scan_flash(void) {
     if ((r1 == 0xffffffff || r1 == 0xefefefef) && (r2 == 0xffffffff || r2 == 0xefefefef)) {
         printf("First initialization (or corrupted!)\n");
         low_flash_first_init();
-        //flash_commit();
+#ifdef ESP_PLATFORM
+        flash_commit();
+#endif
     }
     printf("SCAN\n");
     scan_region(true);

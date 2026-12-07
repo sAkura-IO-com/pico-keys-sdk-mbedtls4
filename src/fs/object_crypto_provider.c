@@ -16,6 +16,7 @@
  */
 
 #include "picokeys.h"
+#include "mbedtls4_hmac.h"
 #include "object_crypto_provider.h"
 
 #include <mbedtls/gcm.h>
@@ -144,21 +145,21 @@ static int file_object_crypto_hmac(const uint8_t key[FILE_OBJECT_CRYPTO_ROOT_KEY
     mbedtls_md_context_t md;
     mbedtls_md_init(&md);
     uint8_t full_tag[FILE_OBJECT_CRYPTO_HMAC_SIZE] = { 0 };
-    int r = mbedtls_md_setup(&md, file_object_crypto_sha256(), 1);
+    int r = mbedtls4_md_hmac_setup(&md, file_object_crypto_sha256(), 1);
     if (r == 0) {
-        r = mbedtls_md_hmac_starts(&md, key, FILE_OBJECT_CRYPTO_ROOT_KEY_SIZE);
+        r = mbedtls4_md_hmac_starts(&md, key, FILE_OBJECT_CRYPTO_ROOT_KEY_SIZE);
     }
     if (r == 0) {
-        r = mbedtls_md_hmac_update(&md, aad, FILE_OBJECT_RECORD_AAD_SIZE);
+        r = mbedtls4_md_hmac_update(&md, aad, FILE_OBJECT_RECORD_AAD_SIZE);
     }
     if (r == 0) {
-        r = mbedtls_md_hmac_update(&md, nonce, FILE_OBJECT_RECORD_NONCE_SIZE);
+        r = mbedtls4_md_hmac_update(&md, nonce, FILE_OBJECT_RECORD_NONCE_SIZE);
     }
     if (r == 0 && stored.len > 0) {
-        r = mbedtls_md_hmac_update(&md, stored.data, stored.len);
+        r = mbedtls4_md_hmac_update(&md, stored.data, stored.len);
     }
     if (r == 0) {
-        r = mbedtls_md_hmac_finish(&md, full_tag);
+        r = mbedtls4_md_hmac_finish(&md, full_tag);
     }
     if (r == 0) {
         memcpy(tag, full_tag, FILE_OBJECT_AUTH_TAG_SIZE);
@@ -270,7 +271,7 @@ static int file_object_crypto_auth_start(void *ctx) {
 
     uint8_t key[FILE_OBJECT_CRYPTO_ROOT_KEY_SIZE] = { 0 };
     int r = file_object_crypto_derive_manifest_key(provider, key);
-    if (r == PICOKEYS_OK && (mbedtls_md_setup(&provider->manifest_md, file_object_crypto_sha256(), 1) != 0 || mbedtls_md_hmac_starts(&provider->manifest_md, key, sizeof(key)) != 0)) {
+    if (r == PICOKEYS_OK && (mbedtls4_md_hmac_setup(&provider->manifest_md, file_object_crypto_sha256(), 1) != 0 || mbedtls4_md_hmac_starts(&provider->manifest_md, key, sizeof(key)) != 0)) {
         r = PICOKEYS_EXEC_ERROR;
     }
     mbedtls_platform_zeroize(key, sizeof(key));
@@ -290,7 +291,7 @@ static int file_object_crypto_auth_update(void *ctx, const_byte_array_t data) {
     if (data.len == 0) {
         return PICOKEYS_OK;
     }
-    return mbedtls_md_hmac_update(&provider->manifest_md, data.data, data.len) == 0 ? PICOKEYS_OK : PICOKEYS_EXEC_ERROR;
+    return mbedtls4_md_hmac_update(&provider->manifest_md, data.data, data.len) == 0 ? PICOKEYS_OK : PICOKEYS_EXEC_ERROR;
 }
 
 static int file_object_crypto_auth_finish(void *ctx, uint8_t tag[FILE_OBJECT_AUTH_TAG_SIZE]) {
@@ -300,7 +301,7 @@ static int file_object_crypto_auth_finish(void *ctx, uint8_t tag[FILE_OBJECT_AUT
     }
 
     uint8_t full_tag[FILE_OBJECT_CRYPTO_HMAC_SIZE] = { 0 };
-    int r = mbedtls_md_hmac_finish(&provider->manifest_md, full_tag) == 0 ? PICOKEYS_OK : PICOKEYS_EXEC_ERROR;
+    int r = mbedtls4_md_hmac_finish(&provider->manifest_md, full_tag) == 0 ? PICOKEYS_OK : PICOKEYS_EXEC_ERROR;
     if (r == PICOKEYS_OK) {
         memcpy(tag, full_tag, FILE_OBJECT_AUTH_TAG_SIZE);
     }

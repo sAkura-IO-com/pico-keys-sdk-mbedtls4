@@ -152,6 +152,24 @@ uint8_t desc_config[MAX_TUSB_DESC_TOTAL_LEN] = {
     TUD_CONFIG_DESCRIPTOR(1, 0, 0, 0, USB_CONFIG_ATT_ONE | TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, MAX_USB_POWER)
 };
 
+#if defined(ESP_PLATFORM) && (TUD_OPT_HIGH_SPEED)
+uint8_t desc_config_hs[MAX_TUSB_DESC_TOTAL_LEN] = {
+    TUD_CONFIG_DESCRIPTOR(1, 0, 0, 0, USB_CONFIG_ATT_ONE | TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, MAX_USB_POWER)
+};
+
+const tusb_desc_device_qualifier_t desc_qualifier = {
+    .bLength            = sizeof(tusb_desc_device_qualifier_t),
+    .bDescriptorType    = TUSB_DESC_DEVICE_QUALIFIER,
+    .bcdUSB             = USB_BCD,
+    .bDeviceClass       = 0x00,
+    .bDeviceSubClass    = 0x00,
+    .bDeviceProtocol    = 0x00,
+    .bMaxPacketSize0    = CFG_TUD_ENDPOINT0_SIZE,
+    .bNumConfigurations = 1,
+    .bReserved          = 0
+};
+#endif
+
 #ifdef USB_ITF_HID
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t itf) {
     printf("report_cb %d\n", itf);
@@ -169,18 +187,34 @@ void usb_desc_setup(void) {
     desc_config[4] = ITF_TOTAL;
     TUSB_DESC_TOTAL_LEN = TUD_CONFIG_DESC_LEN;
     uint8_t *p = desc_config + TUD_CONFIG_DESC_LEN;
+#if defined(ESP_PLATFORM) && (TUD_OPT_HIGH_SPEED)
+    desc_config_hs[4] = ITF_TOTAL;
+    uint8_t *phs = desc_config_hs + TUD_CONFIG_DESC_LEN;
+#endif
 #ifdef USB_ITF_HID
     if (ITF_HID != ITF_INVALID) {
         TUSB_DESC_TOTAL_LEN += TUD_HID_INOUT_DESC_LEN;
         const uint8_t desc[] = { TUD_HID_INOUT_DESCRIPTOR(ITF_HID, ITF_HID + 5, HID_ITF_PROTOCOL_NONE, sizeof(desc_hid_report), EPNUM_HID, (uint8_t)TUSB_DIR_IN_MASK | EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 10) };
         memcpy(p, desc, sizeof(desc));
         p += sizeof(desc);
+#if defined(ESP_PLATFORM) && (TUD_OPT_HIGH_SPEED)
+        /* High-speed interrupt bInterval is 2^(n-1)*125us: 7 -> 8ms */
+        const uint8_t desc_hs[] = { TUD_HID_INOUT_DESCRIPTOR(ITF_HID, ITF_HID + 5, HID_ITF_PROTOCOL_NONE, sizeof(desc_hid_report), EPNUM_HID, (uint8_t)TUSB_DIR_IN_MASK | EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 7) };
+        memcpy(phs, desc_hs, sizeof(desc_hs));
+        phs += sizeof(desc_hs);
+#endif
     }
     if (ITF_KEYBOARD != ITF_INVALID) {
         TUSB_DESC_TOTAL_LEN += TUD_HID_DESC_LEN;
         const uint8_t desc_kb[] = { TUD_HID_DESCRIPTOR(ITF_KEYBOARD, ITF_KEYBOARD + 5, HID_ITF_PROTOCOL_NONE, sizeof(desc_hid_report_kb), (uint8_t)TUSB_DIR_IN_MASK | EPNUM_HID_KB, 16, 5) };
         memcpy(p, desc_kb, sizeof(desc_kb));
         p += sizeof(desc_kb);
+#if defined(ESP_PLATFORM) && (TUD_OPT_HIGH_SPEED)
+        /* bInterval=6 -> 4ms in HS */
+        const uint8_t desc_kb_hs[] = { TUD_HID_DESCRIPTOR(ITF_KEYBOARD, ITF_KEYBOARD + 5, HID_ITF_PROTOCOL_NONE, sizeof(desc_hid_report_kb), (uint8_t)TUSB_DIR_IN_MASK | EPNUM_HID_KB, 16, 6) };
+        memcpy(phs, desc_kb_hs, sizeof(desc_kb_hs));
+        phs += sizeof(desc_kb_hs);
+#endif
     }
 #endif
 #ifdef USB_ITF_CCID
@@ -189,12 +223,22 @@ void usb_desc_setup(void) {
         const uint8_t desc_ccid[] = { TUD_SMARTCARD_DESCRIPTOR(ITF_CCID, ITF_CCID + 5, EPNUM_CCID, TUSB_DIR_IN_MASK | EPNUM_CCID, TUSB_DIR_IN_MASK | EPNUM_CCID_INT, 64) };
         memcpy(p, desc_ccid, sizeof(desc_ccid));
         p += sizeof(desc_ccid);
+#if defined(ESP_PLATFORM) && (TUD_OPT_HIGH_SPEED)
+        const uint8_t desc_ccid_hs[] = { TUD_SMARTCARD_DESCRIPTOR(ITF_CCID, ITF_CCID + 5, EPNUM_CCID, TUSB_DIR_IN_MASK | EPNUM_CCID, TUSB_DIR_IN_MASK | EPNUM_CCID_INT, 512) };
+        memcpy(phs, desc_ccid_hs, sizeof(desc_ccid_hs));
+        phs += sizeof(desc_ccid_hs);
+#endif
     }
     if (ITF_WCID != ITF_INVALID) {
         TUSB_DESC_TOTAL_LEN += TUSB_SMARTCARD_WCID_DESC_LEN;
         const uint8_t desc_wcid[] = { TUD_SMARTCARD_DESCRIPTOR_WEB(ITF_WCID, ITF_WCID + 5, EPNUM_WCID, TUSB_DIR_IN_MASK | EPNUM_WCID, 64) };
         memcpy(p, desc_wcid, sizeof(desc_wcid));
         p += sizeof(desc_wcid);
+#if defined(ESP_PLATFORM) && (TUD_OPT_HIGH_SPEED)
+        const uint8_t desc_wcid_hs[] = { TUD_SMARTCARD_DESCRIPTOR_WEB(ITF_WCID, ITF_WCID + 5, EPNUM_WCID, TUSB_DIR_IN_MASK | EPNUM_WCID, 512) };
+        memcpy(phs, desc_wcid_hs, sizeof(desc_wcid_hs));
+        phs += sizeof(desc_wcid_hs);
+#endif
     }
 #endif
 #ifdef USB_ITF_LWIP
@@ -203,10 +247,18 @@ void usb_desc_setup(void) {
         const uint8_t desc_lwip[] = { TUD_CDC_NCM_DESCRIPTOR(ITF_LWIP, ITF_LWIP + 5, 4, EPNUM_LWIP_NOTIF | TUSB_DIR_IN_MASK, 64, EPNUM_LWIP, EPNUM_LWIP | TUSB_DIR_IN_MASK, CFG_TUD_NET_ENDPOINT_SIZE, CFG_TUD_NET_MTU) };
         memcpy(p, desc_lwip, sizeof(desc_lwip));
         p += sizeof(desc_lwip);
+#if defined(ESP_PLATFORM) && (TUD_OPT_HIGH_SPEED)
+        memcpy(phs, desc_lwip, sizeof(desc_lwip));
+        phs += sizeof(desc_lwip);
+#endif
     }
 #endif
     desc_config[2] = TUSB_DESC_TOTAL_LEN & 0xFF;
     desc_config[3] = TUSB_DESC_TOTAL_LEN >> 8;
+#if defined(ESP_PLATFORM) && (TUD_OPT_HIGH_SPEED)
+    desc_config_hs[2] = TUSB_DESC_TOTAL_LEN & 0xFF;
+    desc_config_hs[3] = TUSB_DESC_TOTAL_LEN >> 8;
+#endif
 }
 
 #ifndef ESP_PLATFORM
@@ -368,7 +420,13 @@ tinyusb_config_t tusb_cfg = {
     .string_descriptor = string_desc_arr,
     .string_descriptor_count = (sizeof(string_desc_arr) / sizeof(string_desc_arr[0])),
     .external_phy = false,
+#if (TUD_OPT_HIGH_SPEED)
+    .fs_configuration_descriptor = desc_config,
+    .hs_configuration_descriptor = desc_config_hs,
+    .qualifier_descriptor = &desc_qualifier,
+#else
     .configuration_descriptor = desc_config,
+#endif
 };
 #else
 static uint16_t _desc_str[32];

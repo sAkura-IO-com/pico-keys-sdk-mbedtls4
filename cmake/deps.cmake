@@ -88,6 +88,18 @@ function(picokeys_sync_dep name repo ref dest)
         if(NOT _checkout_rc EQUAL 0)
             message(FATAL_ERROR "Failed to checkout ${name} ref ${ref}\nstdout: ${_checkout_out}\nstderr: ${_checkout_err}")
         endif()
+        # Mbed TLS carries submodules (framework, tf-psa-crypto, ...).
+        execute_process(
+            COMMAND git -C ${dest} submodule update --init --recursive
+            RESULT_VARIABLE _sub_rc
+            OUTPUT_VARIABLE _sub_out
+            ERROR_VARIABLE _sub_err
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_STRIP_TRAILING_WHITESPACE
+        )
+        if(NOT _sub_rc EQUAL 0)
+            message(FATAL_ERROR "Failed to init submodules for ${name}\nstdout: ${_sub_out}\nstderr: ${_sub_err}")
+        endif()
         if(NOT EXISTS "${dest}")
             message(FATAL_ERROR "Failed to fetch ${name} into ${dest}")
         endif()
@@ -97,22 +109,36 @@ function(picokeys_sync_dep name repo ref dest)
     endif()
 endfunction()
 
-if(ENABLE_EDDSA)
-    set(MBEDTLS_ORIGIN "${PICOKEYS_MBEDTLS_EDDSA_REPO}")
-    set(MBEDTLS_REF "${PICOKEYS_MBEDTLS_EDDSA_REF}")
+set(PICOKEYS_MBEDTLS4_REPO "https://github.com/Mbed-TLS/mbedtls.git")
+set(PICOKEYS_MBEDTLS4_REF "mbedtls-4.1.0")
 
-    add_compile_definitions(
-        MBEDTLS_ECP_DP_ED25519_ENABLED=1
-        MBEDTLS_ECP_DP_ED448_ENABLED=1
-        MBEDTLS_EDDSA_C=1
-        MBEDTLS_SHA3_C=1
-    )
+if(ESP_PLATFORM)
+    # On ESP-IDF the platform mbedtls component (Mbed TLS 4.x / TF-PSA-Crypto)
+    # is used directly; the 3.6 fork is only needed for the bare-metal Pico
+    # targets. mbedtls4_compat bridges the API gap.
+    message(STATUS "[deps] mbedtls: using ESP-IDF platform mbedtls (skip fetch)")
+elseif(PICO_PLATFORM)
+    if(ENABLE_EDDSA)
+        set(MBEDTLS_ORIGIN "${PICOKEYS_MBEDTLS_EDDSA_REPO}")
+        set(MBEDTLS_REF "${PICOKEYS_MBEDTLS_EDDSA_REF}")
+
+        add_compile_definitions(
+            MBEDTLS_ECP_DP_ED25519_ENABLED=1
+            MBEDTLS_ECP_DP_ED448_ENABLED=1
+            MBEDTLS_EDDSA_C=1
+            MBEDTLS_SHA3_C=1
+        )
+    else()
+        set(MBEDTLS_ORIGIN "${PICOKEYS_MBEDTLS_STD_REPO}")
+        set(MBEDTLS_REF "${PICOKEYS_MBEDTLS_STD_REF}")
+    endif()
+    picokeys_sync_dep(mbedtls_dep "${MBEDTLS_ORIGIN}" "${MBEDTLS_REF}" "${MBEDTLS_PATH}")
 else()
-    set(MBEDTLS_ORIGIN "${PICOKEYS_MBEDTLS_STD_REPO}")
-    set(MBEDTLS_REF "${PICOKEYS_MBEDTLS_STD_REF}")
+    # Host / emulator: use upstream Mbed TLS 4.1 so the emulator exercises the
+    # very same API surface and mbedtls4_compat shim as the ESP target.
+    message(STATUS "[deps] mbedtls: host build uses Mbed TLS ${PICOKEYS_MBEDTLS4_REF}")
+    picokeys_sync_dep(mbedtls4_dep "${PICOKEYS_MBEDTLS4_REPO}" "${PICOKEYS_MBEDTLS4_REF}" "${CMAKE_CURRENT_LIST_DIR}/../third-party/mbedtls4-src")
 endif()
-
-picokeys_sync_dep(mbedtls_dep "${MBEDTLS_ORIGIN}" "${MBEDTLS_REF}" "${MBEDTLS_PATH}")
 
 if(USB_ITF_HID)
     picokeys_sync_dep(tinycbor_dep "${PICOKEYS_TINYCBOR_REPO}" "${PICOKEYS_TINYCBOR_REF}" "${TINYCBOR_PATH}")

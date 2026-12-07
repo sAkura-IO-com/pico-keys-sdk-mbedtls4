@@ -166,7 +166,10 @@ led_driver_t led_driver_dummy = {
 
 void led_init(void) {
     led_driver = &led_driver_dummy;
-#if defined(PICO_PLATFORM) || defined(ESP_PLATFORM)
+#if defined(PICOKEYS_EMBEDDED)
+    led_driver->init();
+    led_set_mode(MODE_NOT_MOUNTED);
+#elif defined(PICO_PLATFORM) || defined(ESP_PLATFORM)
     // Guess default driver
 #if defined(PIMORONI_TINY2040) || defined(PIMORONI_TINY2350)
     led_driver = &led_driver_pimoroni;

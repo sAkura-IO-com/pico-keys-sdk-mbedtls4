@@ -23,6 +23,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#ifdef PICOKEYS_EMBEDDED
+#include "esp_heap_caps.h"
+#include "freertos/idf_additions.h"
+#endif
 typedef QueueHandle_t queue_t;
 #define queue_init(a,b,c) do { *(a) = xQueueCreate(c, b); } while(0)
 #define queue_add_blocking(a,b) xQueueSend(*(a), b, portMAX_DELAY)
@@ -41,10 +45,42 @@ extern TaskHandle_t hcore0, hcore1;
 static inline void task_wrapper(void *arg) {
     void* (*func)(void*) = (void* (*)(void*))arg;
     func(NULL);
+#ifdef PICOKEYS_EMBEDDED
+    StaticTask_t *tcb = NULL;
+    StackType_t *stk = NULL;
+    if (xTaskGetStaticBuffers(NULL, &stk, &tcb) == pdTRUE) {
+        vTaskDeleteWithCaps(NULL);
+    } else {
+        vTaskDelete(NULL);
+    }
+#else
     vTaskDelete(NULL);
+#endif
 }
+#ifdef PICOKEYS_EMBEDDED
+#define multicore_launch_func_core1(func) do { \
+    if (xTaskCreatePinnedToCoreWithCaps(task_wrapper, "core1", 32768, (void *)func, CONFIG_TINYUSB_TASK_PRIORITY - 2, &hcore1, ESP32_CORE1, MALLOC_CAP_SPIRAM) != pdPASS) { \
+        xTaskCreatePinnedToCore(task_wrapper, "core1", 16384, (void *)func, CONFIG_TINYUSB_TASK_PRIORITY - 2, &hcore1, ESP32_CORE1); \
+    } \
+} while (0)
+#define multicore_reset_core1() do { \
+    if (hcore1) { \
+        eTaskState e = eTaskGetState(hcore1); \
+        if (e <= eSuspended) { \
+            StaticTask_t *tcb = NULL; \
+            StackType_t *stk = NULL; \
+            if (xTaskGetStaticBuffers(hcore1, &stk, &tcb) == pdTRUE) { \
+                vTaskDeleteWithCaps(hcore1); \
+            } else { \
+                vTaskDelete(hcore1); \
+            } \
+        } \
+    } \
+} while (0)
+#else
 #define multicore_launch_func_core1(func) xTaskCreatePinnedToCore(task_wrapper, "core1", 4096*ITF_TOTAL*2, (void *)func, CONFIG_TINYUSB_TASK_PRIORITY - 2, &hcore1, ESP32_CORE1)
 #define multicore_reset_core1() do { if (hcore1) { eTaskState e = eTaskGetState(hcore1); if (e <= eSuspended) { vTaskDelete(hcore1); }} }while(0)
+#endif
 #define sleep_ms(a) vTaskDelay(a / portTICK_PERIOD_MS)
 static inline uint32_t board_millis(void) {
     return ( ( ((uint64_t) xTaskGetTickCount()) * 1000) / configTICK_RATE_HZ );

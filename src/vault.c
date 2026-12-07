@@ -16,6 +16,7 @@
  */
 
 #include "vault.h"
+#include "mbedtls4_hmac.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -319,7 +320,7 @@ static int vault_hpke_hkdf_extract(const uint8_t *salt, size_t salt_len, const u
         salt = zero_salt;
         salt_len = sizeof(zero_salt);
     }
-    int ret = mbedtls_md_hmac(md, salt, salt_len, ikm, ikm_len, prk);
+    int ret = mbedtls4_md_hmac(md, salt, salt_len, ikm, ikm_len, prk);
     mbedtls_platform_zeroize(zero_salt, sizeof(zero_salt));
     return ret == 0 ? PICOKEYS_OK : PICOKEYS_EXEC_ERROR;
 }
@@ -346,7 +347,7 @@ static int vault_hpke_hkdf_expand(const uint8_t prk[VAULT_HPKE_NH], const uint8_
             input_len += info_len;
         }
         input[input_len++] = counter;
-        ret = mbedtls_md_hmac(md, prk, VAULT_HPKE_NH, input, input_len, previous);
+        ret = mbedtls4_md_hmac(md, prk, VAULT_HPKE_NH, input, input_len, previous);
         if (ret != 0) {
             break;
         }
@@ -589,23 +590,22 @@ static int vault_enrollment_validate_serial(mbedtls_x509_crt *certificate) {
 }
 
 static int vault_enrollment_certificate_public(mbedtls_x509_crt *certificate, uint8_t public_key[PICOKEYS_VAULT_X448_BYTES]) {
-    if (!certificate || !public_key || (mbedtls_pk_get_type(&certificate->pk) != MBEDTLS_PK_ECKEY && mbedtls_pk_get_type(&certificate->pk) != MBEDTLS_PK_ECKEY_DH)) {
-        log_errstr("vault enrollment: certificate public key invalid certificate=%p public_key=%p type=%d", (void *)certificate, (void *)public_key, certificate ? mbedtls_pk_get_type(&certificate->pk) : MBEDTLS_PK_NONE);
+    if (!certificate || !public_key) {
+        log_errstr("vault enrollment: certificate public key invalid certificate=%p public_key=%p", (void *)certificate, (void *)public_key);
         return PICOKEYS_WRONG_DATA;
     }
-
-    mbedtls_ecp_keypair *key = mbedtls_pk_ec(certificate->pk);
-    if (!key || key->MBEDTLS_PRIVATE(grp).id != MBEDTLS_ECP_DP_CURVE448) {
-        log_errstr("vault enrollment: certificate public key curve invalid key=%p curve=%d expected=%d", (void *)key, key ? key->MBEDTLS_PRIVATE(grp).id : MBEDTLS_ECP_DP_NONE, MBEDTLS_ECP_DP_CURVE448);
+    /* Mbed TLS 4.x exposes the parsed key as a PSA public key blob in
+     * pk.pub_raw; there is no mbedtls_pk_ec()/pk_ctx anymore. Curve X448 raw
+     * public keys are exactly PICOKEYS_VAULT_X448_BYTES long, which is the
+     * check that matters for the enrollment key. */
+    const mbedtls_pk_context *pk = &certificate->pk;
+    if (pk->MBEDTLS_PRIVATE(pub_raw_len) != PICOKEYS_VAULT_X448_BYTES) {
+        log_errstr("vault enrollment: certificate public key length invalid len=%zu expected=%u",
+                   pk->MBEDTLS_PRIVATE(pub_raw_len), PICOKEYS_VAULT_X448_BYTES);
         return PICOKEYS_WRONG_DATA;
     }
-
-    size_t public_len = 0;
-    int ret = mbedtls_ecp_point_write_binary(&key->MBEDTLS_PRIVATE(grp), &key->MBEDTLS_PRIVATE(Q), MBEDTLS_ECP_PF_UNCOMPRESSED, &public_len, public_key, PICOKEYS_VAULT_X448_BYTES);
-    if (ret != 0 || public_len != PICOKEYS_VAULT_X448_BYTES) {
-        log_errstr("vault enrollment: certificate public key extraction failed ret=%d public_len=%zu expected=%u", ret, public_len, PICOKEYS_VAULT_X448_BYTES);
-    }
-    return ret == 0 && public_len == PICOKEYS_VAULT_X448_BYTES ? PICOKEYS_OK : PICOKEYS_WRONG_DATA;
+    memcpy(public_key, pk->MBEDTLS_PRIVATE(pub_raw), PICOKEYS_VAULT_X448_BYTES);
+    return PICOKEYS_OK;
 }
 
 int picokeys_vault_enrollment_decode(const uint8_t *packet, size_t packet_len, uint8_t kvault[PICOKEYS_VAULT_KEY_SIZE], uint8_t *metadata, size_t metadata_capacity, size_t *metadata_len) {

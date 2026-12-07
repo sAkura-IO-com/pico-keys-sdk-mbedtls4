@@ -52,7 +52,11 @@ bool touch_accept_button = false;
 volatile bool force_button_wait = false;
 
 #if !defined(ENABLE_EMULATION)
-#ifdef ESP_PLATFORM
+#ifdef PICOKEYS_EMBEDDED
+static bool picok_board_button_read(void) {
+    return false; /* Host firmware handles physical GPIO & reports via touch_accept_button */
+}
+#elif defined(ESP_PLATFORM)
 static bool picok_board_button_read(void) {
     int boot_state = gpio_get_level(BOOT_PIN);
     return boot_state == 0;
@@ -128,6 +132,7 @@ void button_wait_start_timeout(uint32_t timeout_seconds) {
     };
     signal_emit_param(SIGNAL_USER_PRESENCE_REQUEST, &data);
     cancel_button = false;
+    touch_accept_button = false;
     async_button_wait = true;
     async_button_pressed = picok_board_button_read();
     async_button_started = board_millis();
@@ -149,6 +154,10 @@ void button_wait_poll(void) {
     button_event_t result = BUTTON_EV_NONE;
     if (cancel_button) {
         result = BUTTON_EV_CANCELLED;
+    }
+    else if (touch_accept_button) {
+        touch_accept_button = false;
+        result = BUTTON_EV_PRESSED;
     }
     else if (async_button_started + async_button_timeout < now || (async_button_pressed && async_button_started + 15000 < now)) {
         result = BUTTON_EV_TIMEOUT;
@@ -191,7 +200,11 @@ uint32_t button_timeout_seconds(void) {
        it will not be possible to indicate button press unless it
        is commissioned. */
 #ifndef ENABLE_EMULATION
+#ifdef PICOKEYS_EMBEDDED
+    return phy_data.up_btn_present ? phy_data.up_btn : 15;
+#else
     return phy_data.up_btn_present ? phy_data.up_btn : 0;
+#endif
 #else
     return 0;
 #endif

@@ -22,7 +22,13 @@
 #include <stdbool.h>
 
 #if defined(ESP_PLATFORM)
-#define BOOT_PIN GPIO_NUM_0
+/* Physical user-presence button. Boards differ: the stock pico-fido reference
+ * uses the BOOT strap (GPIO0), while SakuraPod wires its only user button to
+ * GPIO61. Overridable from the build (see board integration). */
+#ifndef PICOKEYS_BUTTON_GPIO
+#define PICOKEYS_BUTTON_GPIO 0
+#endif
+#define BOOT_PIN PICOKEYS_BUTTON_GPIO
 #endif
 
 typedef enum {

@@ -27,6 +27,7 @@
 #include "esp_image_format.h"
 #include "esp_ota_ops.h"
 #include "esp_flash.h"
+#include "esp_memory_utils.h"
 #endif
 #include "apdu.h"
 #include "picokeys_version.h"
@@ -139,7 +140,7 @@ static int decrypt_internal_keydev(file_t *ef_devcert_key, uint8_t pkey[DEVCERT_
     }
     else if (record_len == DEVCERT_KEY_PLAIN_SIZE) {
         memcpy(pkey, record, DEVCERT_KEY_PLAIN_SIZE);
-        ret = aes_decrypt(CONST_BYTE_ARRAY(kbase, sizeof(kbase)), pico_serial_hash, PICOKEYS_AES_MODE_CBC, BYTE_ARRAY(pkey, DEVCERT_KEY_PLAIN_SIZE));
+        ret = picokeys_aes_decrypt(CONST_BYTE_ARRAY(kbase, sizeof(kbase)), pico_serial_hash, PICOKEYS_AES_MODE_CBC, BYTE_ARRAY(pkey, DEVCERT_KEY_PLAIN_SIZE));
         *legacy = true;
     }
     mbedtls_platform_zeroize(kbase, sizeof(kbase));
@@ -388,6 +389,33 @@ static int cmd_write(void) {
     return SW_OK();
 }
 
+#ifdef ESP_PLATFORM
+static uint32_t esp_cached_flash_size = 0;
+static uint32_t esp_cached_fw_size = 0;
+
+void rescue_cache_flash_info(void) {
+    /* Query flash size / image metadata on a task whose stack resides in internal RAM
+     * (core1 uses PSRAM stack, where SPI flash cache-disabling APIs assert). */
+    uint32_t size = 0;
+    if (esp_flash_get_physical_size(NULL, &size) == ESP_OK) {
+        esp_cached_flash_size = size;
+    }
+    uint32_t fw_size = 0;
+    const esp_partition_t *running_partition = esp_ota_get_running_partition();
+    if (running_partition != NULL) {
+        esp_partition_pos_t partition = {
+            .offset = running_partition->address,
+            .size = running_partition->size
+        };
+        esp_image_metadata_t metadata;
+        if (esp_image_get_metadata(&partition, &metadata) == ESP_OK) {
+            fw_size = metadata.image_len;
+        }
+    }
+    esp_cached_fw_size = fw_size;
+}
+#endif
+
 static int cmd_read(void) {
     if (apdu.nc != 0) {
         return SW_WRONG_LENGTH();
@@ -409,22 +437,11 @@ static int cmd_read(void) {
         uint32_t free = flash_free_space(), total = flash_total_space(), used = flash_used_space(), nfiles = flash_num_files();
         uint32_t size;
 #ifdef ESP_PLATFORM
-        size = 0;
-        if (esp_flash_get_physical_size(NULL, &size) != ESP_OK) {
-            size = 0;
+        if (esp_cached_flash_size == 0 && !esp_ptr_external_ram(&size)) {
+            rescue_cache_flash_info();
         }
-        uint32_t fw_size = 0;
-        const esp_partition_t *running_partition = esp_ota_get_running_partition();
-        if (running_partition != NULL) {
-            esp_partition_pos_t partition = {
-                .offset = running_partition->address,
-                .size = running_partition->size
-            };
-            esp_image_metadata_t metadata;
-            if (esp_image_get_metadata(&partition, &metadata) == ESP_OK) {
-                fw_size = metadata.image_len;
-            }
-        }
+        size = esp_cached_flash_size;
+        uint32_t fw_size = esp_cached_fw_size;
 #else
         size = flash_size();
 #endif

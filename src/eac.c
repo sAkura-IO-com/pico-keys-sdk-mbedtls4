@@ -144,7 +144,7 @@ int sm_unwrap(void) {
         return PICOKEYS_WRONG_LENGTH;
     }
     sm_update_iv();
-    aes_decrypt(CONST_BYTE_ARRAY(sm_kenc, sizeof(sm_kenc)), sm_iv, PICOKEYS_AES_MODE_CBC, BYTE_ARRAY(body, body_size));
+    picokeys_aes_decrypt(CONST_BYTE_ARRAY(sm_kenc, sizeof(sm_kenc)), sm_iv, PICOKEYS_AES_MODE_CBC, BYTE_ARRAY(body, body_size));
     memmove(apdu.data, body, body_size);
     apdu.nc = sm_remove_padding(CONST_BYTE_ARRAY(apdu.data, body_size));
     DEBUG_PAYLOAD(apdu.data, (int) apdu.nc);
@@ -194,7 +194,7 @@ int sm_wrap(void) {
         res_APDU_size += (sm_blocksize - (res_APDU_size % sm_blocksize));
         DEBUG_PAYLOAD(res_APDU, res_APDU_size);
         sm_update_iv();
-        aes_encrypt(CONST_BYTE_ARRAY(sm_kenc, sizeof(sm_kenc)), sm_iv, PICOKEYS_AES_MODE_CBC, BYTE_ARRAY(res_APDU, res_APDU_size));
+        picokeys_aes_encrypt(CONST_BYTE_ARRAY(sm_kenc, sizeof(sm_kenc)), sm_iv, PICOKEYS_AES_MODE_CBC, BYTE_ARRAY(res_APDU, res_APDU_size));
         memmove(res_APDU + 1, res_APDU, res_APDU_size);
         res_APDU[0] = 0x1;
         res_APDU_size++;
@@ -257,7 +257,7 @@ void sm_update_iv(void) {
     uint8_t tmp_iv[16], sc_counter[16];
     memset(tmp_iv, 0, sizeof(tmp_iv)); //IV is always 0 for encryption of IV based on counter
     mbedtls_mpi_write_binary(&sm_mSSC, sc_counter, sizeof(sc_counter));
-    aes_encrypt(CONST_BYTE_ARRAY(sm_kenc, sizeof(sm_kenc)), tmp_iv, PICOKEYS_AES_MODE_CBC, BYTE_ARRAY(sc_counter, sizeof(sc_counter)));
+    picokeys_aes_encrypt(CONST_BYTE_ARRAY(sm_kenc, sizeof(sm_kenc)), tmp_iv, PICOKEYS_AES_MODE_CBC, BYTE_ARRAY(sc_counter, sizeof(sc_counter)));
     memcpy(sm_iv, sc_counter, sizeof(sc_counter));
 }
 
