@@ -45,6 +45,10 @@ extern TaskHandle_t hcore0, hcore1;
 static inline void task_wrapper(void *arg) {
     void* (*func)(void*) = (void* (*)(void*))arg;
     func(NULL);
+    /* Card worker finished on its own: drop the handle so the host knows the
+     * worker is really gone (used by the restart path to avoid touching a
+     * freed TCB). */
+    hcore1 = NULL;
 #ifdef PICOKEYS_EMBEDDED
     StaticTask_t *tcb = NULL;
     StackType_t *stk = NULL;

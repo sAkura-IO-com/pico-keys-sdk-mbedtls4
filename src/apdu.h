@@ -67,6 +67,9 @@ PACK(struct apdu {
 
 extern struct apdu apdu;
 
+/* Reset APDU transport state (chaining, pending response). */
+extern void apdu_soft_reset(void);
+
 extern uint16_t set_res_sw(uint8_t sw1, uint8_t sw2);
 extern int process_apdu(void);
 extern uint16_t apdu_process(uint8_t itf, const_byte_array_t buffer);

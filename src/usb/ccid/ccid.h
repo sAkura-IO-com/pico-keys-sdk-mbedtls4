@@ -43,6 +43,8 @@ enum ccid_state {
 
 extern const uint8_t *ccid_atr;
 int ccid_send_wcid_event(const_byte_array_t data);
+/* Reset CCID transport/status after a forced card-worker stop. */
+void ccid_soft_reset(void);
 
 PACK(
 struct ccid_class_descriptor {

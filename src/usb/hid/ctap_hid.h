@@ -161,6 +161,8 @@ typedef struct {
 extern void add_keyboard_buffer(const_byte_array_t data, bool encode);
 extern void append_keyboard_buffer(const_byte_array_t data);
 extern int driver_init_hid(void);
+/* Reset CTAP HID channel/session state (lock, reassembly, tx offsets). */
+extern void hid_soft_reset(void);
 extern int ctap_error(uint8_t error);
 extern uint16_t *get_send_buffer_size(uint8_t itf);
 

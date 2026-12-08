@@ -248,22 +248,44 @@ bool is_busy(void) {
 }
 
 void usb_send_event(uint32_t flag) {
+#ifdef ESP_PLATFORM
+    /* Bounded and lock-free: the queue (depth 64) normally has room, but if the
+     * card worker is wedged we must not deadlock the USB task by blocking
+     * forever -- nor hold the USB mutex across a blocking send. */
+    if (xQueueSend(usb_to_card_q, &flag, pdMS_TO_TICKS(200)) != pdTRUE) {
+        return;
+    }
+#else
 #ifndef ENABLE_EMULATION
     mutex_enter_blocking(&mutex);
 #endif
     queue_add_blocking(&usb_to_card_q, &flag);
-    if (flag == EV_CMD_AVAILABLE) {
-        timeout_start();
-    }
 #ifndef ENABLE_EMULATION
     mutex_exit(&mutex);
 #endif
+#endif
+    if (flag == EV_CMD_AVAILABLE) {
+        timeout_start();
+    }
 
     if (flag != EV_CMD_AVAILABLE) {
         uint32_t m;
+#ifdef ESP_PLATFORM
+        /* Only EV_EXIT takes this path. Waiting for the ack without a deadline
+         * is the classic "假死": a worker stuck in a transaction never acks and
+         * freezes the whole USB task. Cap the wait so we always recover. */
+        TickType_t start = xTaskGetTickCount();
+        const TickType_t budget = pdMS_TO_TICKS(3000);
+        while ((xTaskGetTickCount() - start) < budget) {
+            if (xQueueReceive(card_to_usb_q, &m, pdMS_TO_TICKS(50)) == pdTRUE && m == flag + 1) {
+                return;
+            }
+        }
+#else
         do {
             queue_remove_blocking(&card_to_usb_q, &m);
         } while (m != flag + 1);
+#endif
     }
 }
 
@@ -292,6 +314,96 @@ void card_start(uint8_t itf, void *(*func)(void *)) {
     }
 }
 
+/*
+ * Reap the card worker after it has been asked to exit.
+ *
+ * task_wrapper() clears hcore1 BEFORE self-deleting, so a non-NULL handle means
+ * the worker has not reached its own exit yet. Give a cleanly-exiting worker a
+ * short grace period (it may still be running current_app->unload()), then force
+ * delete a genuinely wedged one. This guarantees hcore1 == NULL afterwards and
+ * that at most one worker ever consumes the queues.
+ */
+#ifdef ESP_PLATFORM
+static void esp_card_worker_reap(uint32_t grace_ms) {
+    TickType_t start = xTaskGetTickCount();
+    while (hcore1 != NULL && (xTaskGetTickCount() - start) < pdMS_TO_TICKS(grace_ms)) {
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    TaskHandle_t h = hcore1;
+    if (h != NULL && eTaskGetState(h) != eDeleted) {
+#ifdef PICOKEYS_EMBEDDED
+        StaticTask_t *tcb = NULL;
+        StackType_t *stk = NULL;
+        if (xTaskGetStaticBuffers(h, &stk, &tcb) == pdTRUE) {
+            vTaskDeleteWithCaps(h);
+        }
+        else {
+            vTaskDelete(h);
+        }
+#else
+        vTaskDelete(h);
+#endif
+    }
+    hcore1 = NULL;
+}
+#endif
+
+/*
+ * Force-stop the card worker and wipe all per-transaction USB/card state.
+ *
+ * Used by the host's "restart stack" control: when the card worker is wedged
+ * the graceful path (card_exit -> EV_EXIT round-trip) would block forever, so
+ * we delete the worker task outright and reset the routing/queue state. The
+ * caller must then re-enumerate USB from the host side, which re-sends
+ * CTAPHID_INIT and rebuilds the FIDO state exactly like a cold boot.
+ */
+void usb_card_force_stop(void) {
+#ifdef ESP_PLATFORM
+    /* Clear stale commands, then ask the worker to leave on its own: a worker
+     * merely blocked on the queue consumes EV_EXIT and exits cleanly, which
+     * releases any locks it holds. task_wrapper() clears hcore1 on exit. */
+    if (usb_to_card_q != NULL) {
+        xQueueReset(usb_to_card_q);
+    }
+    if (card_to_usb_q != NULL) {
+        xQueueReset(card_to_usb_q);
+    }
+    if (hcore1 != NULL && eTaskGetState(hcore1) != eDeleted) {
+        uint32_t ev = EV_EXIT;
+        queue_try_add(&usb_to_card_q, &ev);
+    }
+    /* Reap: clean self-exit, or force-delete if the worker is wedged inside a
+     * transaction. Guarantees hcore1 == NULL afterwards. */
+    esp_card_worker_reap(500);
+    /* The worker is gone, so nothing else consumes these queues. */
+    if (usb_to_card_q != NULL) {
+        xQueueReset(usb_to_card_q);
+    }
+    if (card_to_usb_q != NULL) {
+        xQueueReset(card_to_usb_q);
+    }
+#else
+    uint32_t drained;
+    while (!queue_is_empty(&usb_to_card_q)) {
+        if (queue_try_remove(&usb_to_card_q, &drained) == false) {
+            break;
+        }
+    }
+    while (!queue_is_empty(&card_to_usb_q)) {
+        if (queue_try_remove(&card_to_usb_q, &drained) == false) {
+            break;
+        }
+    }
+#endif
+    if (timeout_counter != NULL) {
+        memset(timeout_counter, 0, sizeof(uint32_t) * ITF_TOTAL);
+    }
+    card_locked_itf = ITF_TOTAL;
+    card_locked_func = NULL;
+    finished_data_size = 0;
+    timeout_stop();
+}
+
 void card_exit(void) {
     if (card_locked_itf != ITF_TOTAL || card_locked_func != NULL) {
         usb_send_event(EV_EXIT);
@@ -314,7 +426,9 @@ void card_exit(void) {
         }
         led_set_mode(MODE_SUSPENDED);
 #ifdef ESP_PLATFORM
-        hcore1 = NULL;
+        /* usb_send_event(EV_EXIT) is time-bounded. Reap the worker: exit
+         * cleanly (it clears hcore1 itself) or force-delete if still wedged. */
+        esp_card_worker_reap(500);
 #endif
     }
     card_locked_itf = ITF_TOTAL;

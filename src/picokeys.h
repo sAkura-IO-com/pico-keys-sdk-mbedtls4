@@ -66,6 +66,15 @@ extern int picokey_init(void);
  * main.c; call this instead of app_main() when embedding into a host firmware. */
 extern int picokeys_start(void);
 
+#ifdef ESP_PLATFORM
+/* Restart the FIDO stack in place (force-stop the card worker, reset all
+ * HID/CCID/APDU/button session state, rebuild FIDO state, and soft
+ * USB-disconnect/reconnect so the host re-enumerates). Leaves the one-time
+ * boot init (PSA, flash mmap, tinyusb driver, core0 task) intact. Persisted
+ * keys are untouched. Call from a normal task, not the card worker. */
+extern int picokeys_restart(void);
+#endif
+
 extern void low_flash_init_core1(void);
 
 static inline uint16_t make_uint16_be(uint8_t b1, uint8_t b2) {

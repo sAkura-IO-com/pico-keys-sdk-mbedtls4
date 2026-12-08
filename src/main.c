@@ -273,6 +273,60 @@ int picokeys_start(void) {
     return 0;
 }
 
+#ifdef ESP_PLATFORM
+/*
+ * Restart the FIDO stack in place, without re-running the (non-idempotent)
+ * picokeys_start(): the mbedTLS/PSA init, flash mmap, tinyusb driver install
+ * and core0 task are created exactly once at boot and stay valid.
+ *
+ * What is reset is everything a "freshly plugged key" would not carry over:
+ *  - the possibly-wedged card worker task and its queues,
+ *  - CTAP HID channel/session state (lock, reassembly, tx offsets),
+ *  - CCID transport/status,
+ *  - APDU chaining state,
+ *  - user-presence/button state.
+ *
+ * The USB device is then soft-disconnected and reconnected so the host
+ * re-enumerates the key and sends CTAPHID_INIT, whose handler calls init_fido()
+ * to rebuild the credential/app state -- exactly the cold-boot path. Persisted
+ * keys in part0 are untouched.
+ *
+ * Must be called from a normal task (not the card worker, not core0_loop).
+ */
+int picokeys_restart(void) {
+    extern void hid_soft_reset(void);
+#ifdef USB_ITF_CCID
+    extern void ccid_soft_reset(void);
+#endif
+
+    /* 1. Detach from the host first so it stops feeding new HID/CCID frames
+     *    while we tear state down. The host will re-enumerate on reconnect. */
+    tud_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    /* 2. Drop the card worker and all in-flight USB/card transactions. */
+    usb_card_force_stop();
+
+    /* 3. Reset each transport layer's session state. */
+    hid_soft_reset();
+#ifdef USB_ITF_CCID
+    ccid_soft_reset();
+#endif
+    apdu_soft_reset();
+    button_soft_reset();
+    current_app = NULL;
+    led_set_mode(MODE_NOT_MOUNTED);
+
+    /* 4. Re-attach: the host issues a fresh SET_CONFIGURATION/CTAPHID_INIT,
+     *    whose handler calls init_fido() -- exactly the cold-boot path. We
+     *    deliberately do NOT call init_fido() here to avoid racing that INIT. */
+    tud_connect();
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    return 0;
+}
+#endif
+
 #ifndef PICOKEYS_EMBEDDED
 /*
  * Standalone entry point. When embedding into a host firmware, define

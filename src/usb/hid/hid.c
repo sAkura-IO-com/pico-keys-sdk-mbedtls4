@@ -343,6 +343,55 @@ uint8_t thread_type = 0; //1 is APDU, 2 is CBOR
 extern int cbor_process(uint8_t last_cmd, const uint8_t *data, size_t len);
 static uint32_t last_keepalive_time = 0;
 
+/*
+ * Soft-reset the CTAP HID channel state without touching the USB stack itself.
+ *
+ * Clears: the CTAPHID_LOCK channel lock, partial-message reassembly, last
+ * request/command bookkeeping, keepalive throttle, and every endpoint
+ * write-status/offset so the next host INIT starts from a clean slate. The
+ * host re-enumeration then sends CTAPHID_INIT -> init_fido(), which mirrors a
+ * cold boot. Safe to call while the card worker is being torn down.
+ */
+void hid_soft_reset(void) {
+    msg_packet.len = msg_packet.current_len = 0;
+    last_packet_time = 0;
+    last_cmd_time = 0;
+    last_cmd = 0;
+    last_seq = 0;
+    memset(&last_req, 0, sizeof(last_req));
+    lock = 0;
+    lock_cid = 0;
+    next_cid = 1;
+    thread_type = 0;
+    last_keepalive_time = 0;
+    is_nk = false;
+    finished_data_size = 0;
+    if (ITF_HID_TOTAL > 0 && hid_rx != NULL && hid_tx != NULL &&
+        send_buffer_size != NULL && last_write_result != NULL) {
+        for (uint8_t itf = 0; itf < ITF_HID_TOTAL; itf++) {
+            hid_rx[itf].r_ptr = hid_rx[itf].w_ptr = 0;
+            hid_tx[itf].r_ptr = hid_tx[itf].w_ptr = 0;
+            send_buffer_size[itf] = 0;
+            last_write_result[itf] = WRITE_UNKNOWN;
+        }
+    }
+    if (hid_rx != NULL && hid_tx != NULL &&
+        ITF_HID_CTAP != ITF_INVALID && send_buffer_size != NULL) {
+        ctap_req = (CTAPHID_FRAME *) (hid_rx[ITF_HID_CTAP].buffer + hid_rx[ITF_HID_CTAP].r_ptr);
+        apdu.header = ctap_req->init.data;
+        ctap_resp = (CTAPHID_FRAME *) (hid_tx[ITF_HID_CTAP].buffer);
+        apdu.rdata = ctap_resp->init.data;
+        memset(ctap_resp, 0, sizeof(CTAPHID_FRAME));
+    }
+#ifndef ENABLE_EMULATION
+    keyboard_buffer_len = 0;
+    keyboard_w = 0;
+    sent_key = false;
+#else
+    (void)0;
+#endif
+}
+
 int driver_process_usb_nopacket_hid(void) {
     if (last_packet_time > 0 && last_packet_time + 500 < board_millis()) {
         ctap_error(CTAP1_ERR_MSG_TIMEOUT);

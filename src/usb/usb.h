@@ -94,6 +94,9 @@ extern queue_t card_to_usb_q;
 
 extern void card_start(uint8_t, void *(*func)(void *));
 extern void card_exit(void);
+/* Force-stop the (possibly wedged) card worker and wipe all in-flight
+ * USB/card transaction state without a graceful EV_EXIT round-trip. */
+extern void usb_card_force_stop(void);
 extern int card_status(uint8_t itf);
 extern void usb_init(void);
 

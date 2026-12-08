@@ -51,5 +51,7 @@ extern void button_wait_start_timeout(uint32_t timeout_seconds);
 extern int (*button_pressed_cb)(uint8_t);
 
 extern bool is_req_button_pending(void);
+/* Clear user-presence/button state after a forced card-worker stop. */
+extern void button_soft_reset(void);
 
 #endif // BUTTON_H

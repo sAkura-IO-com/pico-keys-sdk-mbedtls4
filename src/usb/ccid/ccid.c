@@ -427,6 +427,27 @@ void ccid_init(void) {
     ccid_init_buffers();
 }
 
+/* Reset CCID transport state after a forced card-worker stop. */
+void ccid_soft_reset(void) {
+    ccid_status = 1;
+#ifndef ENABLE_EMULATION
+    itf_num = 0;
+    wcid_event_len = 0;
+    wcid_event_pending = false;
+#endif
+    if (ccid_rx != NULL && ccid_tx != NULL) {
+        for (uint8_t itf = 0; itf < ITF_SC_TOTAL; itf++) {
+            ccid_rx[itf].r_ptr = ccid_rx[itf].w_ptr = 0;
+            ccid_tx[itf].r_ptr = ccid_tx[itf].w_ptr = 0;
+            if (ccid_header != NULL && ccid_resp_fast != NULL && ccid_response != NULL) {
+                ccid_header[itf] = (ccid_header_t *) (ccid_rx[itf].buffer + ccid_rx[itf].r_ptr);
+                ccid_resp_fast[itf] = (ccid_header_t *) (ccid_tx[itf].buffer + sizeof(ccid_tx[itf].buffer) - 64);
+                ccid_response[itf] = (ccid_header_t *) (ccid_tx[itf].buffer + ccid_tx[itf].w_ptr);
+            }
+        }
+    }
+}
+
 void tud_vendor_tx_cb(uint8_t itf, uint32_t sent_bytes) {
     (void) sent_bytes;
     tud_vendor_n_write_flush(itf);

@@ -210,6 +210,21 @@ uint32_t button_timeout_seconds(void) {
 #endif
 }
 
+/* Reset user-presence/button state after a forced card-worker stop. */
+void button_soft_reset(void) {
+    req_button_pending = false;
+    cancel_button = false;
+    touch_accept_button = false;
+    force_button_wait = false;
+#ifndef ENABLE_EMULATION
+    async_button_wait = false;
+    async_button_pressed = false;
+    async_button_started = 0;
+    async_button_timeout = 0;
+    async_button_led_mode = MODE_MOUNTED;
+#endif
+}
+
 void button_task(void) {
 #ifndef ENABLE_EMULATION
     uint32_t now = board_millis();

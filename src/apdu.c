@@ -38,6 +38,19 @@ static uint8_t chain_header[4];
 
 struct apdu apdu;
 
+/* Reset APDU transport state (chaining, pending response) after a forced
+ * card-worker stop. The struct itself is re-pointed by the next request. */
+void apdu_soft_reset(void) {
+    rdata_gr = NULL;
+    rdata_bk = 0;
+    response_pending = false;
+    is_chaining = false;
+    chain_ptr = NULL;
+    memset(chain_header, 0, sizeof(chain_header));
+    memset(chain_buf, 0, sizeof(chain_buf));
+    memset(&apdu, 0, sizeof(apdu));
+}
+
 int process_apdu(void) {
     bool is_select = INS(apdu) == 0xA4 && P1(apdu) == 0x04 && (P2(apdu) == 0x00 || P2(apdu) == 0x04);
     led_set_mode(MODE_PROCESSING);
