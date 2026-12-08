@@ -1,3 +1,6 @@
 *.DS_Store*
 build*/
 
+# Third-party sources fetched on demand by cmake/deps.cmake.
+# Never commit these: they are pinned by REPO/REF in cmake/deps.cmake.
+third-party/
